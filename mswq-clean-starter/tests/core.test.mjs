@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker,{hotp,calculate} from '../src/worker.mjs';
+const secret='GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../migrations/0001_init.sql',import.meta.url),'utf8'));
+const D1={prepare(sql){const s=db.prepare(sql);let a=[];return {bind(...args){a=args;return this;},async all(){return {results:s.all(...a)};},async first(){return s.get(...a)||null;},async run(){return {meta:{changes:Number(s.run(...a).changes)}};}};}};
+const env={DB:D1,ADMIN_PASSWORD:'test-only-long-password',TOTP_SECRET:secret};
+const base='https://test.invalid';
+const req=(path,opts={})=>new Request(base+path,opts);
+test('RFC 4226 test vector',async()=>{assert.equal(await hotp(secret,0),'755224');});
+test('calculator',()=>{assert.equal(calculate('/percent 1000 15'),'150');assert.equal(calculate('/workdays 2026-12-11 1'),'2026-12-14 (Mo–Fr, ohne Feiertage)');});
+test('empty DB, public access, guarded admin, publish lifecycle',async()=>{
+ let r=await worker.fetch(req('/'),env);assert.equal(r.status,200);assert.match(await r.text(),/Noch keine/);
+ r=await worker.fetch(req('/admin'),env);assert.match(await r.text(),/Authenticator-Code/);
+ r=await worker.fetch(req('/admin/save',{method:'POST',body:new URLSearchParams({title:'unauthorized'})}),env);assert.equal(r.status,403);
+ const code=await hotp(secret,Math.floor(Date.now()/30000));
+ r=await worker.fetch(req('/admin/login',{method:'POST',headers:{origin:base},body:new URLSearchParams({password:env.ADMIN_PASSWORD,code})}),env);assert.equal(r.status,303);
+ const cookie=r.headers.get('set-cookie').split(';')[0];const h={origin:base,cookie};
+ r=await worker.fetch(req('/admin/save',{method:'POST',headers:h,body:new URLSearchParams({kind:'note',title:'Test <b>',body:'private draft'})}),env);assert.equal(r.status,303);
+ r=await worker.fetch(req('/'),env);assert.doesNotMatch(await r.text(),/private draft/);
+ const row=db.prepare('SELECT id FROM entries').get();
+ r=await worker.fetch(req('/admin/toggle/'+row.id,{method:'POST',headers:h}),env);assert.equal(r.status,303);
+ r=await worker.fetch(req('/'),env);const html=await r.text();assert.match(html,/private draft/);assert.match(html,/Test &lt;b&gt;/);
+ r=await worker.fetch(req('/admin/delete/'+row.id,{method:'POST',headers:h}),env);assert.equal(r.status,303);assert.equal(db.prepare('SELECT count(*) n FROM entries').get().n,0);
+});

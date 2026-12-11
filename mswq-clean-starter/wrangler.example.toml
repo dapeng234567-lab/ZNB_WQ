@@ -1,0 +1,14 @@
+name = "mswq-clean-starter"
+main = "src/worker.mjs"
+compatibility_date = "2025-10-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mswq-clean-db"
+database_id = "REPLACE_WITH_NEW_DATABASE_UUID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "mswq-clean-files"
